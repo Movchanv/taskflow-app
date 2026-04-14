@@ -106,3 +106,22 @@ docker compose -f docker-compose.infra.yml up -d
 - Prometheus: http://localhost:9090
 - Tempo: http://localhost:3200
 - Loki API: http://localhost:3101
+
+## CI/CD et Docker Hub (important)
+
+Les workflows GitHub Actions qui publient des images Docker ont besoin de secrets Docker Hub.
+
+Sans ces secrets, les jobs de type `Build & Push` échouent avec une erreur du style:
+`docker/login-action: Username and password required`.
+
+Secrets a configurer dans le repo GitHub:
+
+- `DOCKERHUB_USERNAME`
+- `DOCKERHUB_TOKEN` (Access Token Docker Hub, pas le mot de passe)
+
+Chemin GitHub:
+`Settings -> Secrets and variables -> Actions -> New repository secret`
+
+Note:
+- Ces secrets ne sont pas partages automatiquement entre forks.
+- Chaque personne qui veut push des images depuis son propre repo doit configurer ses propres secrets.
