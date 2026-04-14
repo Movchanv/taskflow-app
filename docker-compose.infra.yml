@@ -1,0 +1,79 @@
+services:
+  loki:
+    image: grafana/loki:2.9.8
+    ports:
+      - "3101:3100"
+    volumes:
+      - ./infra/loki/loki.yml:/etc/loki/config.yml
+      - loki_data:/loki
+    command: ["-config.file=/etc/loki/config.yml"]
+
+  promtail:
+    image: grafana/promtail:latest
+    environment:
+      DOCKER_API_VERSION: "1.44"
+    volumes:
+      - ./infra/promtail/promtail-config.yml:/etc/promtail/config.yml
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command: ["-config.file=/etc/promtail/config.yml"]
+    depends_on:
+      - loki
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    ports:
+      - "4317:4317" # gRPC
+      - "4318:4318" # HTTP
+      - "8888:8888" # collector internal metrics
+    volumes:
+      - ./infra/otel/config.yml:/etc/otel/config.yml
+    command: ["--config=/etc/otel/config.yml"]
+    depends_on:
+      - tempo
+
+  tempo:
+    image: grafana/tempo:2.4.1
+    user: "0:0"
+    ports:
+      - "3200:3200" # Tempo API/UI
+      - "4319:4317" # OTLP gRPC ingestion (host mapped)
+    volumes:
+      - ./infra/tempo/tempo.yml:/etc/tempo/tempo.yml
+      - tempo_data:/tmp/tempo
+    command: ["-config.file=/etc/tempo/tempo.yml"]
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus_data:/prometheus
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+    depends_on:
+      - otel-collector
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3100:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards
+    depends_on:
+      - prometheus
+      - tempo
+      - loki
+
+volumes:
+  loki_data:
+  tempo_data:
+  prometheus_data:
+  grafana_data:

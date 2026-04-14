@@ -1,0 +1,210 @@
+const express = require("express");
+const { trace, SpanStatusCode } = require("@opentelemetry/api");
+const db = require("./db");
+const { publish } = require("./publisher");
+const { tasksCreatedTotal, tasksStatusChangesTotal, tasksGauge } = require("./metrics");
+
+const router = express.Router();
+const tracer = trace.getTracer("task-service");
+const KNOWN_TASK_STATUSES = ["todo", "in_progress", "done"];
+
+async function refreshTasksGauge() {
+  const result = await db.query(
+    "SELECT status, COUNT(*)::int AS count FROM tasks GROUP BY status",
+  );
+
+  tasksGauge.reset();
+  for (const status of KNOWN_TASK_STATUSES) {
+    tasksGauge.labels(status).set(0);
+  }
+
+  for (const row of result.rows) {
+    tasksGauge.labels(row.status).set(Number(row.count) || 0);
+  }
+}
+
+// GET /tasks
+router.get("/", async (req, res) => {
+  try {
+    const { priority, status, assignee_id } = req.query;
+    let query = "SELECT * FROM tasks";
+    const params = [];
+    const conditions = [];
+
+    if (priority) {
+      conditions.push(`priority = $${params.length + 1}`);
+      params.push(priority);
+    }
+    if (status) {
+      conditions.push(`status = $${params.length + 1}`);
+      params.push(status);
+    }
+    if (assignee_id) {
+      conditions.push(`assignee_id = $${params.length + 1}`);
+      params.push(assignee_id);
+    }
+    if (conditions.length) query += " WHERE " + conditions.join(" AND ");
+    query += " ORDER BY created_at DESC";
+    
+    const result = await db.query(query, params);
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// GET /tasks/:id
+router.get("/:id", async (req, res) => {
+  try {
+    const result = await db.query("SELECT * FROM tasks WHERE id = $1", [
+      req.params.id,
+    ]);
+    if (!result.rows[0])
+      return res.status(404).json({ error: "Task not found" });
+    res.json(result.rows[0]);
+  } catch (err) {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// POST /tasks
+router.post("/", async (req, res) => {
+  const { title, description, priority, assignee_id, due_date, created_by } =
+    req.body;
+  if (!title) return res.status(400).json({ error: "title is required" });
+  try {
+    const result = await db.query(
+      `INSERT INTO tasks (title, description, priority, assignee_id, due_date, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING *`,
+      [
+        title,
+        description,
+        priority || "medium",
+        assignee_id,
+        due_date,
+        created_by,
+      ],
+    );
+    const task = result.rows[0];
+    tasksCreatedTotal.labels(task.priority).inc();
+    await refreshTasksGauge();
+
+    const publishTaskCreatedSpan = tracer.startSpan("publish.task.created", {
+      attributes: {
+        "messaging.system": "redis",
+        "messaging.destination": "task.created",
+        "task.id": task.id,
+      },
+    });
+    try {
+      await publish("task.created", {
+        taskId: task.id,
+        title: task.title,
+        assigneeId: task.assignee_id,
+      });
+    } catch (publishError) {
+      publishTaskCreatedSpan.recordException(publishError);
+      publishTaskCreatedSpan.setStatus({
+        code: SpanStatusCode.ERROR,
+        message: publishError.message,
+      });
+      throw publishError;
+    } finally {
+      publishTaskCreatedSpan.end();
+    }
+
+    res.status(201).json(task);
+  } catch (err) {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// PATCH /tasks/:id
+router.patch("/:id", async (req, res) => {
+  const { title, description, status, priority, assignee_id, due_date } =
+    req.body;
+  try {
+    const current = await db.query("SELECT * FROM tasks WHERE id = $1", [
+      req.params.id,
+    ]);
+    if (!current.rows[0])
+      return res.status(404).json({ error: "Task not found" });
+
+    const result = await db.query(
+      `UPDATE tasks SET
+        title = COALESCE($1, title),
+        description = COALESCE($2, description),
+        status = COALESCE($3, status),
+        priority = COALESCE($4, priority),
+        assignee_id = COALESCE($5, assignee_id),
+        due_date = COALESCE($6, due_date),
+        updated_at = NOW()
+       WHERE id = $7 RETURNING *`,
+      [
+        title,
+        description,
+        status,
+        priority,
+        assignee_id,
+        due_date,
+        req.params.id,
+      ],
+    );
+    const task = result.rows[0];
+
+    if (status && status !== current.rows[0].status) {
+      tasksStatusChangesTotal
+        .labels(current.rows[0].status, task.status)
+        .inc();
+      const publishStatusChangedSpan = tracer.startSpan("publish.task.status_changed", {
+        attributes: {
+          "messaging.system": "redis",
+          "messaging.destination": "task.status_changed",
+          "task.id": task.id,
+          "task.status.from": current.rows[0].status,
+          "task.status.to": task.status,
+        },
+      });
+      try {
+        await publish("task.status_changed", {
+          taskId: task.id,
+          oldStatus: current.rows[0].status,
+          newStatus: status,
+          assigneeId: task.assignee_id,
+        });
+      } catch (publishError) {
+        publishStatusChangedSpan.recordException(publishError);
+        publishStatusChangedSpan.setStatus({
+          code: SpanStatusCode.ERROR,
+          message: publishError.message,
+        });
+        throw publishError;
+      } finally {
+        publishStatusChangedSpan.end();
+      }
+    }
+
+    await refreshTasksGauge();
+    res.json(task);
+  } catch (err) {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// DELETE /tasks/:id
+router.delete("/:id", async (req, res) => {
+  try {
+    const result = await db.query(
+      "DELETE FROM tasks WHERE id = $1 RETURNING id",
+      [req.params.id],
+    );
+    if (!result.rows[0])
+      return res.status(404).json({ error: "Task not found" });
+    await refreshTasksGauge();
+    res.status(204).send();
+  } catch (err) {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+module.exports = router;
