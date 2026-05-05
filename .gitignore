@@ -28,3 +28,4 @@ venv/
 
 # Docker local state
 **/data/
+**/secret.yaml

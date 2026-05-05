@@ -107,6 +107,14 @@ docker compose -f docker-compose.infra.yml up -d
 - Tempo: http://localhost:3200
 - Loki API: http://localhost:3101
 
+### 8) Secrets Kubernetes
+
+Les manifests Kubernetes de secrets sont fournis comme exemples et doivent etre renommes localement:
+
+- `k8s/base/*/secret.exemple.yaml` -> `k8s/base/*/secret.yaml`
+
+Cela permet de garder des fichiers de secrets locaux hors versionnement (`.gitignore`).
+
 ## CI/CD et Docker Hub (important)
 
 Les workflows GitHub Actions qui publient des images Docker ont besoin de secrets Docker Hub.
