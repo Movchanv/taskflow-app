@@ -1,0 +1,27 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: taskflow-alerts
+  namespace: monitoring
+  labels:
+    release: monitoring
+spec:
+  groups:
+    - name: taskflow
+      rules:
+        - alert: ServiceDown
+          expr: up{job="api-gateway"} == 0
+          for: 2m
+          labels:
+            severity: warning
+          annotations:
+            summary: "API Gateway indisponible"
+            description: "La cible api-gateway n'est plus scrapee par Prometheus depuis plus de 2 minutes."
+        - alert: HighP95Latency
+          expr: histogram_quantile(0.95, sum by (le) (rate(http_request_duration_ms_bucket{job="task-service"}[1m]))) > 500
+          for: 30s
+          labels:
+            severity: warning
+          annotations:
+            summary: "Latence P95 elevee sur task-service"
+            description: "Le P95 de latence HTTP du task-service depasse 500ms depuis au moins 30 secondes."

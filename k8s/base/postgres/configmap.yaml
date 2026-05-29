@@ -42,6 +42,6 @@ data:
 
     -- Donnees de test
     INSERT INTO users (email, password_hash, name) VALUES
-      ('alice@taskflow.dev', '$2b$10$rQZ4J3YKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', 'Alice Martin'),
-      ('bob@taskflow.dev', '$2b$10$rQZ4J3YKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx', 'Bob Dupont')
+      ('alice@taskflow.dev', '$2b$10$d4jwIAogQ9bvg52hhA/7R.uZdK3NDdvE.CgWeZ/ILm6zP.RNSA5tG', 'Alice Martin'),
+      ('bob@taskflow.dev', '$2b$10$d4jwIAogQ9bvg52hhA/7R.uZdK3NDdvE.CgWeZ/ILm6zP.RNSA5tG', 'Bob Dupont')
     ON CONFLICT DO NOTHING;

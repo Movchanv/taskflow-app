@@ -1,6 +1,14 @@
 # TaskFlow — TP Cloud & DevOps
 
-Architecture multi-services pour apprendre Kubernetes, l'observabilité et le CI/CD.
+Architecture multi-services pour apprendre Kubernetes, l'observabilité, Helm et le CI/CD.
+
+## Documentation du TP
+
+| Fichier | Contenu |
+|---|---|
+| [REPORT.md](REPORT.md) | Partie 1 — traces, logs, Loki, Tempo |
+| [REPORT_PARTIE_4A.md](REPORT_PARTIE_4A.md) | Helm, chart Taskflow, staging/production |
+| [REPORT_PARTIE_4B.md](REPORT_PARTIE_4B.md) | Monitoring, k6, HPA, haute disponibilité |
 
 ## Services
 
@@ -17,41 +25,46 @@ Architecture multi-services pour apprendre Kubernetes, l'observabilité et le CI
 | Outil | Port | Rôle |
 |---|---|---|
 | PostgreSQL | 5432 | Base de données principale |
-| Redis | 6379 | Bus de messages entre services |
+| Redis | 6379 | Bus de messages (pub/sub) |
 
-## Démarrage rapide
+## Prérequis
+
+- Node.js 20+, npm 10+
+- Docker Desktop (Docker Compose)
+- Git
+- **Kubernetes local** : [kind](https://kind.sigs.k8s.io/) ou autre cluster
+- [kubectl](https://kubernetes.io/docs/tasks/tools/)
+- [Helm](https://helm.sh/docs/intro/install/) 3.x
+- [k6](https://grafana.com/docs/k6/latest/set-up/install-k6/) (tests de charge)
+- Bash pour `npm run install:all` (Git Bash ou WSL sur Windows)
+
+## Démarrage rapide (Docker Compose)
 
 ```bash
-# Installation des dépendances et génération des lockfiles
 npm run install:all
+docker compose up --build
+```
 
-# Lancer l'app
-npm run dev
+Dans un second terminal (observabilité locale) :
 
-# Lancer l'infra d'observabilité
+```bash
 docker compose -f docker-compose.infra.yml up -d
 ```
 
-## Initialiser le projet sur un nouvel ordinateur
+Accès :
 
-### 1) Prérequis
+| Service | URL |
+|---|---|
+| Frontend | http://localhost:5173 |
+| API Gateway | http://localhost:3000 |
+| Grafana (Compose) | http://localhost:3100 — `admin` / `admin` |
+| Prometheus (Compose) | http://localhost:9090 |
 
-- Node.js 20+
-- npm 10+
-- Docker Desktop (avec Docker Compose)
-- Git
+Utilisateur seed (DB) : `alice@taskflow.dev` / `password123` — voir [scripts/init.sql](scripts/init.sql).
 
-### 2) Récupérer le projet
+## Variables d'environnement (`.env`)
 
-```bash
-git clone <url-du-repo>
-cd taskflow-app
-```
-
-### 3) Configurer l'environnement
-
-Le projet utilise un fichier `.env` à la racine.  
-Si vous partez de zéro, créez-le avec les variables suivantes :
+Exemple à la racine du projet :
 
 ```env
 REDIS_URL=redis://redis:6379
@@ -63,73 +76,221 @@ POSTGRES_USER=taskflow
 POSTGRES_PASSWORD=taskflow
 POSTGRES_DB=taskflow
 
-USER_SERVICE_PORT=3001
-USER_SERVICE_URL=http://user-service:3001
-USER_SERVICE_OTEL_SERVICE_NAME=user-service
-
-TASK_SERVICE_PORT=3002
-TASK_SERVICE_URL=http://task-service:3002
-TASK_SERVICE_OTEL_SERVICE_NAME=task-service
-
-NOTIFICATION_SERVICE_PORT=3003
-NOTIFICATION_SERVICE_URL=http://notification-service:3003
-NOTIFICATION_SERVICE_OTEL_SERVICE_NAME=notification-service
-
-API_GATEWAY_PORT=3000
-API_GATEWAY_URL=http://api-gateway:3000
-API_GATEWAY_OTEL_SERVICE_NAME=api-gateway
+# k6 (utilisateur seed)
+BASE_URL=http://localhost:3000
+EMAIL=alice@taskflow.dev
+PASSWORD=password123
 ```
 
-### 4) Installer les dépendances
+## Déploiement Kubernetes (manifests bruts)
 
 ```bash
-npm run install:all
+kubectl create namespace staging
+# Copier k8s/base/*/secret.exemple.yaml -> secret.yaml (local, gitignored)
+kubectl apply -f k8s/base -n staging
+kubectl get all -n staging
 ```
 
-### 5) Lancer l'application
+Ingress Kind (si configuré) : http://localhost (port 80).
+
+## Helm — chart Taskflow (`helm/taskflow`)
+
+Le chart inclut les microservices, Postgres et **Redis** (dépendance Bitnami, `redis-master:6379`).
 
 ```bash
-docker compose up --build
+helm dependency update ./helm/taskflow
+helm lint ./helm/taskflow
 ```
 
-### 6) Lancer l'observabilité (dans un second terminal)
+### Staging (kind) — sans HPA
+
+Le HPA est **désactivé** en staging (`values.staging.yaml`) : sur kind, ajouter des pods augmente la contention sans nœuds élastiques.
+
+```powershell
+# PowerShell
+$env:JWT_SECRET="dev-secret"
+$env:POSTGRES_PASSWORD="taskflow"
+
+helm upgrade --install taskflow ./helm/taskflow `
+  -n staging --create-namespace `
+  -f ./helm/taskflow/values.staging.yaml `
+  --set-string jwtSecret="$env:JWT_SECRET" `
+  --set-string postgres.password="$env:POSTGRES_PASSWORD"
+```
 
 ```bash
-docker compose -f docker-compose.infra.yml up -d
+# Bash
+export JWT_SECRET="dev-secret"
+export POSTGRES_PASSWORD="taskflow"
+
+helm upgrade --install taskflow ./helm/taskflow \
+  -n staging --create-namespace \
+  -f ./helm/taskflow/values.staging.yaml \
+  --set-string jwtSecret="$JWT_SECRET" \
+  --set-string postgres.password="$POSTGRES_PASSWORD"
 ```
 
-### 7) Vérifier les accès
+### Production — avec HPA sur `task-service`
 
-- Frontend: http://localhost:5173
-- API Gateway: http://localhost:3000
-- Grafana: http://localhost:3100 (admin / admin)
-- Prometheus: http://localhost:9090
-- Tempo: http://localhost:3200
-- Loki API: http://localhost:3101
+`values.production.yaml` : `taskService.hpa.enabled: true`, `minReplicas: 2`, `maxReplicas: 10`, `targetCPU: 70`.
 
-### 8) Secrets Kubernetes
+```bash
+helm upgrade --install taskflow ./helm/taskflow \
+  -n production --create-namespace \
+  -f ./helm/taskflow/values.production.yaml \
+  --set-string jwtSecret="$JWT_SECRET" \
+  --set-string postgres.password="$POSTGRES_PASSWORD"
+```
 
-Les manifests Kubernetes de secrets sont fournis comme exemples et doivent etre renommes localement:
+### Secrets Helm
 
-- `k8s/base/*/secret.exemple.yaml` -> `k8s/base/*/secret.yaml`
+Ne jamais commiter de secrets réels dans `values*.yaml` (`CHANGEME_SET_VIA_CI` par défaut). Injecter via `--set-string` ou secrets CI/CD.
 
-Cela permet de garder des fichiers de secrets locaux hors versionnement (`.gitignore`).
+### Rollback
 
-## CI/CD et Docker Hub (important)
+```bash
+helm history taskflow -n staging
+helm rollback taskflow 1 -n staging
+```
 
-Les workflows GitHub Actions qui publient des images Docker ont besoin de secrets Docker Hub.
+## Helm — monitoring (`helm/monitoring`)
 
-Sans ces secrets, les jobs de type `Build & Push` échouent avec une erreur du style:
-`docker/login-action: Username and password required`.
+Chart local basé sur **kube-prometheus-stack** : Prometheus, Grafana, Alertmanager, dashboards Taskflow, ServiceMonitors, règles d'alerte (`HighP95Latency`, `ServiceDown`).
 
-Secrets a configurer dans le repo GitHub:
+```bash
+helm dependency update ./helm/monitoring
+```
+
+1. Copier le modèle de secrets :
+
+```bash
+cp helm/monitoring/values.monitoring.secret.example.yaml helm/monitoring/values.monitoring.secret.yaml
+```
+
+2. Renseigner `helm/monitoring/values.monitoring.secret.yaml` (mot de passe Grafana admin, SMTP Brevo pour Alertmanager). Ce fichier ne doit **pas** être commité.
+
+3. Installer :
+
+```bash
+helm upgrade --install monitoring ./helm/monitoring \
+  -n monitoring --create-namespace \
+  -f ./helm/monitoring/values.monitoring.yaml \
+  -f ./helm/monitoring/values.monitoring.secret.yaml
+```
+
+Dashboards : `helm/monitoring/dashboards/*.json` (chargés via `.Files.Glob` dans le ConfigMap Grafana).
+
+### Metrics Server (requis pour HPA et `kubectl top`)
+
+Sur **kind**, certificats kubelet auto-signés :
+
+```bash
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+```
+
+**PowerShell** (patch via fichier, évite les problèmes de guillemets) :
+
+```powershell
+kubectl patch deployment metrics-server -n kube-system `
+  --type=json `
+  --patch-file helm/taskflow/_debug/metrics-server-patch.json
+```
+
+**Bash** :
+
+```bash
+kubectl patch deployment metrics-server -n kube-system --type=json \
+  -p='[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+```
+
+Vérification :
+
+```bash
+kubectl top nodes
+kubectl top pods -n staging
+```
+
+### Port-forwards (cluster Kubernetes)
+
+| Service | Commande | URL locale |
+|---|---|---|
+| Grafana | `kubectl port-forward -n monitoring svc/monitoring-grafana 3100:80` | http://localhost:3100 |
+| Prometheus (K8s) | `kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-prometheus 9091:9090` | http://localhost:9091 |
+| Alertmanager | `kubectl port-forward -n monitoring svc/monitoring-kube-prometheus-alertmanager 9093:9093` | http://localhost:9093 |
+| API Gateway | `kubectl port-forward -n staging svc/api-gateway 3000:3000` | http://localhost:3000 |
+
+> **Note :** si Docker Compose tourne aussi, Prometheus Compose utilise le port **9090** ; utilisez **9091** pour Prometheus dans le cluster afin d'éviter le conflit.
+
+## Tests de charge (k6)
+
+```bash
+# Parcours réaliste (login, tasks, create, notifications) — ~50 VUs max
+k6 run scripts/load-test-realistic.js
+
+# Contre le cluster (ingress ou port-forward gateway)
+k6 run -e BASE_URL=http://localhost:3000 scripts/load-test-realistic.js
+
+# Charge légère
+k6 run scripts/load-test-light.js
+```
+
+Identifiants par défaut : `alice@taskflow.dev` / `password123`.
+
+## Haute disponibilité (démo)
+
+Vérifier les replicas :
+
+```bash
+kubectl get deployments -n staging
+```
+
+Simuler une panne pendant k6 :
+
+```bash
+kubectl delete pod -n staging -l app=api-gateway --wait=false
+kubectl get pods -n staging -l app=api-gateway -w
+```
+
+Observer Grafana (latence ; Error Rate 5xx souvent vide = pas d'erreur, failover OK).
+
+## Scripts npm
+
+```bash
+npm run install:all    # scripts/install-all.sh
+npm run dev            # docker compose up --build
+npm run dev:infra      # docker compose -f docker-compose.infra.yml up -d
+npm run lint           # tous les workspaces
+npm run test           # tous les workspaces
+```
+
+Ciblés : `npm run lint:gateway`, `npm run test:task`, etc.
+
+## Fichiers générés et debug
+
+Rendus Helm et sorties de debug : `helm/taskflow/_debug/`, `helm/monitoring/_debug/` — ne pas commiter de secrets ni de gros YAML rendus inutiles.
+
+## CI/CD et Docker Hub
+
+Les workflows GitHub Actions qui publient des images ont besoin de :
 
 - `DOCKERHUB_USERNAME`
-- `DOCKERHUB_TOKEN` (Access Token Docker Hub, pas le mot de passe)
+- `DOCKERHUB_TOKEN` (token d'accès, pas le mot de passe)
 
-Chemin GitHub:
-`Settings -> Secrets and variables -> Actions -> New repository secret`
+`Settings → Secrets and variables → Actions`
 
-Note:
-- Ces secrets ne sont pas partages automatiquement entre forks.
-- Chaque personne qui veut push des images depuis son propre repo doit configurer ses propres secrets.
+Sans ces secrets, `docker/login-action` échoue. Les secrets ne sont pas partagés entre forks.
+
+## Structure Helm (résumé)
+
+```
+helm/
+├── taskflow/                 # Application Taskflow
+│   ├── values.yaml           # Défauts + ressources
+│   ├── values.staging.yaml   # Staging (HPA off, 2 replicas)
+│   ├── values.production.yaml
+│   └── templates/            # Deployments, Services, Postgres, HPA conditionnel
+└── monitoring/               # kube-prometheus-stack + dashboards + alertes
+    ├── values.monitoring.yaml
+    ├── values.monitoring.secret.example.yaml
+    └── dashboards/
+```

@@ -4,8 +4,7 @@
 //
 // Usage:
 //   k6 run scripts/load-test-realistic.js
-//   k6 run --vus 50 --duration 60s scripts/load-test-realistic.js
-//   k6 run --vus 200 --duration 60s scripts/load-test-realistic.js
+//   k6 run -e MAX_VUS=50 scripts/load-test-realistic.js   # pic fort (Linux/WSL recommande)
 //
 // Credentials can be overridden via env vars:
 //   k6 run -e EMAIL=test@example.com -e PASSWORD=password123 scripts/load-test-realistic.js
@@ -24,8 +23,8 @@ export const options = {
 };
 
 const BASE_URL = __ENV.BASE_URL || 'http://localhost:3000';
-const EMAIL = __ENV.EMAIL || '';
-const PASSWORD = __ENV.PASSWORD || '';
+const EMAIL = __ENV.EMAIL || 'alice@taskflow.dev';
+const PASSWORD = __ENV.PASSWORD || 'password123';
 
 export default function () {
   const headers = { 'Content-Type': 'application/json' };

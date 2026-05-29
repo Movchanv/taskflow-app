@@ -1,0 +1,41 @@
+# Staging overrides for TaskFlow chart.
+# Secrets should be injected at deploy time via --set-string or CI secrets.
+
+image:
+  pullPolicy: IfNotPresent
+
+jwtSecret: CHANGEME_SET_VIA_CI
+
+postgres:
+  user: taskflow
+  password: CHANGEME_SET_VIA_CI
+  db: taskflow
+  storageSize: 1Gi
+
+otel:
+  endpoint: http://otel-collector:4318
+
+userService:
+  replicaCount: 2
+  tag: latest
+
+taskService:
+  replicaCount: 2
+  tag: latest
+  hpa:
+    enabled: false
+
+notificationService:
+  replicaCount: 2
+  tag: latest
+
+apiGateway:
+  replicaCount: 2
+  tag: latest
+
+frontend:
+  replicaCount: 2
+  tag: v1.0.1
+
+redis:
+  enabled: true

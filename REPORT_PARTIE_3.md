@@ -1,4 +1,4 @@
-# REPORT PARTIE 3 — Kubernetes (version synthese)
+# REPORT PARTIE 3 — Kubernetes
 
 ## Étape 3 — Déployer le user-service
 

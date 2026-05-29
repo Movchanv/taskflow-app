@@ -1,4 +1,4 @@
-# REPORT PARTIE 2 — Résultats du test k6 (load-test-light)
+# REPORT PARTIE 2 — Résultats du test k6
 
 ## Question 1
 **Quelle est la latence p95 affichée par k6 pendant ce test léger ? Est-elle dans les seuils acceptables (< 200ms) ?**
