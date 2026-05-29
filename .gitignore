@@ -28,3 +28,5 @@ venv/
 
 # Docker local state
 **/data/
+**/secret.yaml
+helm/monitoring/values.monitoring.secret.yaml
